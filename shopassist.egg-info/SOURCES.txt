@@ -1,0 +1,9 @@
+README.md
+setup.py
+shopassist.egg-info/PKG-INFO
+shopassist.egg-info/SOURCES.txt
+shopassist.egg-info/dependency_links.txt
+shopassist.egg-info/requires.txt
+shopassist.egg-info/top_level.txt
+test/test_conversation.py
+test/test_matching.py
