@@ -2,6 +2,9 @@
 
 A conversational laptop recommendation pipeline powered by OpenAI GPT-3.5-turbo.
 
+# Changed required
+Chaning selenium scrapper with better alternatives (code fails at scrapping)
+
 ## Project structure
 
 ```
