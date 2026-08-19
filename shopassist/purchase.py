@@ -13,6 +13,8 @@ Responsibilities:
 
 import re
 import time
+from urllib.parse import quote_plus
+
 import pandas as pd
 from .llm import get_chat_completions
 
@@ -112,6 +114,149 @@ def laptop_present(response: str, top3_recommendation: str) -> dict:
 
 # ── Selenium scraping ────────────────────────────────────────────────────────
 
+_SKIP_VENDOR_PHRASES = (
+    "free delivery",
+    "rated ",
+    "go to product",
+    "day returns",
+    "also nearby",
+    "off maximum",
+)
+
+
+def _price_sort_key(price: str) -> int:
+    digits = re.sub(r"[^\d]", "", str(price))
+    return int(digits) if digits else 0
+
+
+def _parse_product_aria_label(label: str) -> dict | None:
+    """Parse Google Shopping product-card aria-label into name / price / vendor."""
+    if not label or "Current price:" not in label:
+        return None
+
+    price_match = re.search(
+        r"Current price:\s*(₹[\d,]+|Rs\.?\s*[\d,]+|\$[\d,.]+)",
+        label,
+        flags=re.IGNORECASE,
+    )
+    if not price_match:
+        return None
+    price = price_match.group(1).strip()
+
+    name = label[: price_match.start()].strip(" .")
+    name = re.sub(r"\s+Also nearby\.?$", "", name, flags=re.IGNORECASE).strip(" .")
+    if not name:
+        return None
+
+    rest = label[price_match.end() :].lstrip(" .")
+    vendor = "N/A"
+    for part in re.split(r"\.\s+", rest):
+        cleaned = part.strip(" .")
+        if not cleaned:
+            continue
+        lower = cleaned.lower()
+        if any(phrase in lower for phrase in _SKIP_VENDOR_PHRASES):
+            continue
+        if lower.startswith("current price"):
+            continue
+        vendor = cleaned.replace(" & more", "").strip()
+        break
+
+    query = name if vendor == "N/A" else f"{name} {vendor}"
+    vendor_link = (
+        "https://www.google.com/search?tbm=shop&hl=en&gl=in&q=" + quote_plus(query)
+    )
+    return {
+        "Name": name,
+        "Price": price,
+        "Vendor Name": vendor,
+        "Vendor Website Link": vendor_link,
+    }
+
+
+def _build_chrome(headless: bool = True):
+    from selenium import webdriver
+    from selenium.webdriver.chrome.service import Service
+    from webdriver_manager.chrome import ChromeDriverManager
+
+    options = webdriver.ChromeOptions()
+    if headless:
+        options.add_argument("--headless=new")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--window-size=1920,1080")
+    options.add_argument("--lang=en-IN")
+    options.add_argument(
+        "user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.7871.125 Safari/537.36"
+    )
+    options.add_experimental_option("excludeSwitches", ["enable-automation"])
+    options.add_experimental_option("useAutomationExtension", False)
+    options.add_argument("--disable-blink-features=AutomationControlled")
+
+    driver = webdriver.Chrome(
+        service=Service(ChromeDriverManager().install()), options=options
+    )
+    driver.execute_cdp_cmd(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {
+            "source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
+        },
+    )
+    return driver
+
+
+def _extract_legacy_cards(driver) -> list[dict]:
+    from selenium.webdriver.common.by import By
+
+    laptop_data = []
+    results = driver.find_elements(By.CSS_SELECTOR, "div.sh-dgr__content")
+    for result in results:
+        try:
+            name = result.find_element(
+                By.CSS_SELECTOR, "h3.tAxDx, h3, h4"
+            ).get_attribute("textContent").strip()
+        except Exception:
+            name = "N/A"
+
+        try:
+            price = result.find_element(
+                By.CSS_SELECTOR, "span.a8Pemb.OFFNJ, span.a8Pemb"
+            ).text
+        except Exception:
+            price = "N/A"
+
+        try:
+            vendor_name = result.find_element(
+                By.CSS_SELECTOR, "div.aULzUe.IuHnof, div.aULzUe"
+            ).text
+        except Exception:
+            vendor_name = "N/A"
+
+        try:
+            vendor_link = result.find_element(
+                By.CSS_SELECTOR, "a.shntl, a[href]"
+            ).get_attribute("href")
+            if vendor_link and vendor_link.startswith("https://www.google.com/url?url="):
+                vendor_link = vendor_link.replace(
+                    "https://www.google.com/url?url=", ""
+                )
+        except Exception:
+            vendor_link = "N/A"
+
+        if name != "N/A" or price != "N/A":
+            laptop_data.append(
+                {
+                    "Name": name,
+                    "Price": price,
+                    "Vendor Name": vendor_name,
+                    "Vendor Website Link": vendor_link,
+                }
+            )
+    return laptop_data
+
+
 def scrape_google_shopping_laptops(search_query: str) -> pd.DataFrame:
     """
     Scrape Google Shopping for the given search query using Selenium (headless Chrome).
@@ -123,78 +268,54 @@ def scrape_google_shopping_laptops(search_query: str) -> pd.DataFrame:
         DataFrame with columns: Name, Price, Vendor Name, Vendor Website Link.
         Returns an empty DataFrame on error.
     """
-    from selenium import webdriver
     from selenium.webdriver.common.by import By
-    from selenium.webdriver.common.keys import Keys
-    from selenium.webdriver.support.ui import WebDriverWait
-    from selenium.webdriver.support import expected_conditions as EC
-    from selenium.webdriver.chrome.service import Service
-    from webdriver_manager.chrome import ChromeDriverManager
 
-    options = webdriver.ChromeOptions()
-    options.add_argument("--headless")
-    options.add_argument("--disable-gpu")
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-
-    driver = webdriver.Chrome(
-        service=Service(ChromeDriverManager().install()), options=options
-    )
+    driver = _build_chrome(headless=True)
 
     try:
-        driver.get("https://www.google.com/shopping")
-        wait = WebDriverWait(driver, 300)
-        search_box = wait.until(EC.presence_of_element_located((By.NAME, "q")))
-        search_box.send_keys(search_query)
-        search_box.send_keys(Keys.RETURN)
+        url = (
+            "https://www.google.com/search?tbm=shop&hl=en&gl=in&q="
+            + quote_plus(search_query)
+        )
+        driver.get(url)
         time.sleep(5)
 
-        laptop_data = []
-        results = driver.find_elements(By.CSS_SELECTOR, "div.sh-dgr__content")
-
-        for result in results:
-            try:
-                name = result.find_element(
-                    By.CSS_SELECTOR, "h3.tAxDx"
-                ).get_attribute("textContent").strip()
-            except Exception:
-                name = "N/A"
-
-            try:
-                price = result.find_element(By.CSS_SELECTOR, "span.a8Pemb.OFFNJ").text
-            except Exception:
-                price = "N/A"
-
-            try:
-                vendor_name = result.find_element(
-                    By.CSS_SELECTOR, "div.aULzUe.IuHnof"
-                ).text
-            except Exception:
-                vendor_name = "N/A"
-
-            try:
-                vendor_link = result.find_element(
-                    By.CSS_SELECTOR, "a.shntl"
-                ).get_attribute("href")
-                if vendor_link and vendor_link.startswith("https://www.google.com/url?url="):
-                    vendor_link = vendor_link.replace(
-                        "https://www.google.com/url?url=", ""
-                    )
-            except Exception:
-                vendor_link = "N/A"
-
-            laptop_data.append(
-                {
-                    "Name": name,
-                    "Price": price,
-                    "Vendor Name": vendor_name,
-                    "Vendor Website Link": vendor_link,
-                }
+        current = driver.current_url or ""
+        page = driver.page_source or ""
+        if "/sorry/" in current or "unusual traffic" in page.lower():
+            print(
+                "[scraper] Google blocked the request with a CAPTCHA. "
+                "Try again in a few minutes."
             )
+            return pd.DataFrame()
+
+        laptop_data: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+        cards = driver.find_elements(
+            By.CSS_SELECTOR,
+            'div.njFjte[aria-label*="Current price"], '
+            '[aria-label*="Go to product viewer for this item"]',
+        )
+        for card in cards:
+            parsed = _parse_product_aria_label(card.get_attribute("aria-label") or "")
+            if not parsed:
+                continue
+            key = (parsed["Name"], parsed["Price"])
+            if key in seen:
+                continue
+            seen.add(key)
+            laptop_data.append(parsed)
+
+        if not laptop_data:
+            laptop_data = _extract_legacy_cards(driver)
 
         df = pd.DataFrame(laptop_data)
         if not df.empty:
-            df = df.sort_values("Price", ascending=False)
+            df = df.sort_values(
+                "Price",
+                key=lambda col: col.map(_price_sort_key),
+                ascending=True,
+            )
         return df
 
     except Exception as exc:
