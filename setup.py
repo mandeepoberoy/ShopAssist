@@ -2,18 +2,22 @@ from setuptools import setup, find_packages
 
 setup(
     name="shopassist",
-    version="0.1.0",
-    description="Conversational laptop recommendation chatbot powered by OpenAI",
-    packages=find_packages(),
-    python_requires=">=3.9",
+    version="0.2.0",
+    description="Agentic laptop recommendation chatbot (LangChain + LangGraph)",
+    packages=find_packages(exclude=["test", "tests"]),
+    python_requires=">=3.10",
     install_requires=[
-        "openai>=1.0.0",
-        "pandas>=1.5.0",
+        "langchain>=1.0.0",
+        "langchain-openai>=0.3.0",
+        "langchain-core>=0.3.0",
+        "langgraph>=0.2.0",
+        "openai>=1.40.0",
+        "pandas>=2.0.0",
+        "pydantic>=2.0.0",
         "python-dotenv>=1.0.0",
-        "selenium>=4.0.0",
-        "webdriver-manager>=4.0.0",
+        "ddgs>=9.0.0",
     ],
     extras_require={
-        "dev": ["pytest>=7.0.0"],
+        "dev": ["pytest>=8.0.0"],
     },
 )

@@ -1,31 +1,48 @@
-"""
-config.py
-Load all configuration from environment variables (via .env).
-Import `settings` anywhere in the package instead of touching os.environ directly.
-"""
+"""Load configuration from environment variables (via .env)."""
 
-import os
+from functools import lru_cache
+from pathlib import Path
+
 from dotenv import load_dotenv
+import os
 
-# Load .env from the project root (works whether you run from root or a subdir)
-load_dotenv()
-
-
-def _require(key: str) -> str:
-    value = os.getenv(key)
-    if not value:
-        raise EnvironmentError(
-            f"Missing required environment variable: {key}\n"
-            f"Copy .env.example to .env and fill in your values."
-        )
-    return value
+_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(_ROOT / ".env")
 
 
 class Settings:
-    openai_api_key: str = _require("OPENAI_API_KEY")
-    laptop_data_path: str = os.getenv("LAPTOP_DATA_PATH", "data/laptop_data.csv")
-    openai_model: str = os.getenv("OPENAI_MODEL", "gpt-3.5-turbo")
-    min_recommendation_score: int = int(os.getenv("MIN_RECOMMENDATION_SCORE", "2"))
+    """Read env on access so importing the package does not require a key."""
+
+    @property
+    def openai_api_key(self) -> str:
+        value = os.getenv("OPENAI_API_KEY")
+        if not value:
+            raise EnvironmentError(
+                "Missing required environment variable: OPENAI_API_KEY\n"
+                "Copy env.example to .env and fill in your values."
+            )
+        return value
+
+    @property
+    def laptop_data_path(self) -> str:
+        return os.getenv("LAPTOP_DATA_PATH", str(_ROOT / "data" / "laptop_data.csv"))
+
+    @property
+    def openai_model(self) -> str:
+        return os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+    @property
+    def min_recommendation_score(self) -> int:
+        return int(os.getenv("MIN_RECOMMENDATION_SCORE", "2"))
+
+    @property
+    def vendor_result_count(self) -> int:
+        return int(os.getenv("VENDOR_RESULT_COUNT", "5"))
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
 
 
 settings = Settings()

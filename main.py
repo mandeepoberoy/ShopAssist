@@ -1,6 +1,4 @@
-"""
-main.py
-Entry point for ShopAssist.
+"""Entry point for ShopAssist.
 
 Usage:
     python main.py

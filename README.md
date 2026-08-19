@@ -1,83 +1,62 @@
-# ShopAssist — Laptop Recommendation Chatbot
+# ShopAssist — Agentic laptop recommendation chatbot
 
-A conversational laptop recommendation pipeline powered by OpenAI GPT-3.5-turbo.
+Conversational laptop shopping assistant for India. A LangGraph tool-calling agent gathers needs, scores a local catalog with deterministic rules, and looks up buy links with DuckDuckGo.
 
-# Changed required
-Chaning selenium scrapper with better alternatives (code fails at scrapping)
+This replaces the original GPT-3.5 prompt loop and Selenium Google Shopping scraper.
 
 ## Project structure
 
 ```
 shopassist/
-├── shopassist/
-│   ├── __init__.py
-│   ├── config.py          # Env/config loading
-│   ├── llm.py             # OpenAI client + chat completions
-│   ├── moderation.py      # Moderation check
-│   ├── conversation.py    # Phase 1 – requirement gathering prompts & loop
-│   ├── matching.py        # Phase 2 – product mapping & scoring
-│   ├── purchase.py        # Phase 3 – purchase intent & vendor link scraping
-│   └── pipeline.py        # dialogue_mgmt_system – orchestrates all phases
-├── tests/
-│   ├── __init__.py
-│   ├── test_matching.py
-│   └── test_conversation.py
-├── data/
-│   └── laptop_data.csv    # Place your dataset here
-├── .env.example
-├── requirements.txt
-├── setup.py
-└── main.py                # Entry point
+├── agent.py        # LangGraph create_agent factory
+├── tools.py        # update profile, recommend, vendor search
+├── catalog.py      # CSV load + heuristic scoring
+├── vendors.py      # DuckDuckGo lookup
+├── models.py       # Pydantic schemas
+├── config.py       # Environment settings
+├── moderation.py   # OpenAI moderation
+└── pipeline.py     # Terminal chat loop
+data/laptop_data.csv
+main.py
 ```
 
 ## Setup
 
-### 1. Clone & install
-
 ```bash
-git clone <your-repo-url>
-cd shopassist
-pip install -e .
-```
-
-### 2. Configure environment
-
-```bash
-cp .env.example .env
-# Edit .env and add your OPENAI_API_KEY
-```
-
-### 3. Add your data
-
-Place `laptop_data.csv` in the `data/` directory. The CSV must have columns:
-`Brand`, `Model Name`, `Description`, `Price`, `Core`, `Display Size`
-
-### 4. Run
-
-```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -e ".[dev]"
+cp env.example .env
+# Edit .env and add OPENAI_API_KEY
 python main.py
 ```
+
+Type `exit` to quit.
 
 ## Environment variables
 
 | Variable | Description |
 |---|---|
-| `OPENAI_API_KEY` | Your OpenAI API key |
-| `LAPTOP_DATA_PATH` | Path to CSV (default: `data/laptop_data.csv`) |
-| `OPENAI_MODEL` | Model to use (default: `gpt-3.5-turbo`) |
-| `MIN_RECOMMENDATION_SCORE` | Min score to show a laptop (default: `2`) |
+| `OPENAI_API_KEY` | OpenAI API key |
+| `OPENAI_MODEL` | Chat model (default: `gpt-4o-mini`) |
+| `LAPTOP_DATA_PATH` | Catalog CSV (default: `data/laptop_data.csv`) |
+| `MIN_RECOMMENDATION_SCORE` | Minimum match score to show a laptop (default: `2`) |
+| `VENDOR_RESULT_COUNT` | DuckDuckGo results per lookup (default: `5`) |
 
-## Pipeline phases
+The CSV must have columns: `Brand`, `Model Name`, `Description`, `Price`, `Core`, `Display Size`.
 
-**Phase 1 – Requirement gathering**: GPT asks the user questions to fill 6 profile keys: GPU intensity, display quality, portability, multitasking, processing speed, and budget. An intent confirmation layer validates all keys before proceeding.
+## How the agent works
 
-**Phase 2 – Matching & scoring**: Each laptop in the dataset under the user's budget is mapped to the same 6 dimensions via GPT, scored against user requirements, and the top 3 are returned.
+The model does not hard-code a 3-phase state machine. It calls tools:
 
-**Phase 3 – Purchase intent**: Once the user expresses interest in a specific laptop, Selenium scrapes Google Shopping for live vendor links and prices.
+1. **update_user_profile** — stores GPU, display, portability, multitasking, processing speed (`low`/`medium`/`high`) and budget in INR.
+2. **recommend_laptops** — filters the catalog by budget and scores each row with the same spec rules the old GPT classifier used (GPU, RAM, weight, resolution, CPU). No extra LLM call per laptop.
+3. **find_vendor_offers** — DuckDuckGo web results for a chosen laptop. No Selenium.
 
-## Running tests
+OpenAI moderation still runs on each user message and assistant reply.
+
+## Tests
 
 ```bash
-pytest tests/
+pytest test/
 ```
-# ShopAssist
